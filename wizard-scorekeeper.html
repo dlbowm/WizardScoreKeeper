@@ -42,12 +42,13 @@ h1,h2{font-family:"Grenze Gotisch",Georgia,serif;font-weight:700;line-height:1.0
 </style>
 <main id="setup" class="wrap" hidden>
   <h1 id="setupTitle">Wizard scorekeeper</h1>
-  <p id="setupHelp">Enter names clockwise around the table, then choose who deals first.</p>
+  <p id="setupHelp">Enter names clockwise around the table, then choose the first dealer.</p>
   <div id="seats"></div>
   <div class="opts">
     <button class="ghost" id="add" data-a="add">Add player</button>
     <div class="step" id="roundStep"><button class="ghost" data-a="fewer" aria-label="Fewer rounds">−</button><b id="roundCount"></b><button class="ghost" data-a="more" aria-label="More rounds">+</button></div>
   </div>
+  <p id="who" aria-live="polite"></p>
   <button class="go" data-a="start" id="startBtn">Start game</button>
 </main>
 
@@ -122,7 +123,7 @@ dialog .ghost{width:100%;margin-top:10px;border-color:#9bb3b7}
 {
 const KEY='wizard-scorekeeper-v1',$=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
-const fresh=()=>({mode:'setup',names:['','','',''],first:0,rounds:15,r:[],v:0,ph:'b',sel:0});
+const fresh=()=>({mode:'setup',names:['','','',''],first:null,rounds:15,r:[],v:0,ph:'b',sel:0});
 let S=fresh(),past=[];
 const n=()=>S.names.length,max=()=>Math.floor(60/n()),name=i=>S.names[i].trim()||'Player '+(i+1);
 const sum=a=>a.reduce((t,x)=>t+(x??0),0),full=a=>a.every(x=>x!==null);
@@ -141,16 +142,20 @@ function keep(){past.push(JSON.stringify(S));if(past.length>60)past.shift()}
 function drawSetup(){
   const mid=S.mode==='edit';
   $('setupTitle').textContent=mid?'Players':'Wizard scorekeeper';
-  $('setupHelp').textContent=mid?`Fix a name, or change who deals round ${S.v+1}. Later deals follow from there.`:'Enter names clockwise around the table, then choose who deals first.';
+  $('setupHelp').textContent=mid?`Fix a name, or change who deals round ${S.v+1}. Later deals follow from there.`:'Enter names clockwise around the table, then choose the first dealer.';
   const d=mid?dealer(S.v):S.first;
   $('seats').innerHTML=S.names.map((x,i)=>`<div class="seat"><input id="name${i}" data-i="${i}" value="${esc(x)}" placeholder="Player ${i+1}" aria-label="Name of player ${i+1}" maxlength="16" autocomplete="off" autocapitalize="words" enterkeyhint="next">
-    <button class="ghost deal" data-a="first" data-i="${i}" aria-pressed="${i===d}">${i===d?'Deals':'Deal'}</button>
+    <button class="ghost deal" data-a="first" data-i="${i}" aria-pressed="${i===d}">Dealer</button>
     ${mid?'':`<button class="ghost" data-a="up" data-i="${i}" aria-label="Move ${esc(name(i))} up" ${i?'':'disabled'}>↑</button><button class="ghost" data-a="drop" data-i="${i}" aria-label="Remove ${esc(name(i))}" ${n()>3?'':'disabled'}>×</button>`}</div>`).join('');
   $('add').hidden=$('roundStep').hidden=mid;
   $('add').disabled=n()>=6;
   $('roundCount').textContent=S.rounds+(S.rounds===1?' round':' rounds');
   $('startBtn').textContent=mid?'Back to the game':'Start game';
+  $('startBtn').disabled=d===null;
+  drawWho();
 }
+function drawWho(){const d=S.mode==='edit'?dealer(S.v):S.first;
+  $('who').textContent=d===null?'Tap Dealer next to whoever is dealing first.':`${name(d)} deals${S.mode==='edit'?' round '+(S.v+1):' first'}, so ${name((d+1)%n())} starts the bidding.`}
 
 function drawGame(){
   const L=live(),over=L<0,R=S.r[S.v],N=S.v+1,D=dealer(S.v),editing=R.done,bids=full(R.b),B=sum(R.b),diff=B-N;
@@ -179,7 +184,7 @@ function drawPad(R,N,D,L,over,editing,bids,T){
     const last=bid&&R.b.every((x,k)=>k===i||x!==null),even=last?N-sum(R.b.filter((_,k)=>k!==i)):null;
     h=`<h2>${esc(name(i))}: ${bid?'bid':'tricks won'}</h2><div class="keys">${Array.from({length:N+1},(_,k)=>
       `<button data-a="num" data-k="${k}" class="${a[i]===k?'cur':''}">${k}${bid&&k===even?'<small>even</small>':!bid&&k===R.b[i]?'<small>bid</small>':''}</button>`).join('')}</div>`;
-    if(bid&&!editing&&R.b.every(x=>x===null))h+=`<p class="note">${esc(name(D))} deals ${N} card${N>1?'s':''} each. ${esc(name(i))} bids first.</p>`;
+    if(bid&&!editing&&R.b.every(x=>x===null))h+=`<p class="note">${esc(name(D))} deals ${N} card${N>1?'s':''} each. ${esc(name(i))} bids first.</p><button class="ghost" data-a="players">Wrong dealer? Change it</button>`;
     if(a[i]!==null)h+='<button class="ghost" data-a="unpick">Leave as is</button>';
   }else if(!bids){h='<h2>Bids missing</h2><button class="go" data-a="resume">Finish bidding</button>';
   }else if(!won){
@@ -205,7 +210,7 @@ function draw(){const g=S.mode==='game';$('setup').hidden=g;$('game').hidden=!g;
 
 const act={
   add(){S.names.push('');S.rounds=max()},
-  drop({i}){S.names.splice(i,1);if(i<S.first||S.first>=n())S.first=Math.max(0,S.first-1);S.rounds=max()},
+  drop({i}){S.names.splice(i,1);if(S.first===i)S.first=null;else if(S.first!==null&&i<S.first)S.first--;S.rounds=max()},
   up({i}){[S.names[i-1],S.names[i]]=[S.names[i],S.names[i-1]];if(S.first===i)S.first--;else if(S.first===i-1)S.first++},
   first({i}){S.first=S.mode==='edit'?(((i-S.v)%n())+n())%n():i;if(S.mode==='edit'&&S.sel!==null&&S.r[S.v][S.ph][S.sel]===null)S.sel=next()},
   fewer(){S.rounds=Math.max(1,S.rounds-1)},
@@ -214,7 +219,7 @@ const act={
   players(){S.mode='edit';scrollTo(0,0)},
   ask(){$('ask').showModal()},
   close(){$('ask').close()},
-  new(){$('ask').close();const f=(S.first+1)%n();S={...fresh(),names:S.names,rounds:S.rounds,first:f};past=[];scrollTo(0,0)},
+  new(){$('ask').close();S={...fresh(),names:S.names,rounds:S.rounds};past=[];scrollTo(0,0)},
   undo(){if(past.length)S=JSON.parse(past.pop())},
   pick({i,p}){S.ph=p;S.sel=i},
   unpick(){S.sel=null},
@@ -231,7 +236,7 @@ const act={
 document.addEventListener('click',e=>{const t=e.target.closest('[data-a]');if(!t||t.disabled)return;
   const d={...t.dataset};for(const k of['i','k','v'])if(k in d)d[k]=+d[k];
   act[d.a](d);if(d.a!=='ask'&&d.a!=='close')draw()});
-$('seats').addEventListener('input',e=>{S.names[+e.target.dataset.i]=e.target.value;save()});
+$('seats').addEventListener('input',e=>{S.names[+e.target.dataset.i]=e.target.value;drawWho();save()});
 $('seats').addEventListener('keydown',e=>{if(e.key==='Enter'){const x=$('name'+(+e.target.dataset.i+1));x?x.focus():e.target.blur()}});
 
 function boot(){let s=null;try{s=JSON.parse(localStorage.getItem(KEY))}catch{}
